@@ -146,37 +146,60 @@ function Workflows() {
     });
   }
 
-  const canDeleteProject = async (id) => {
-    let status = false;
-    await projectApiService.canUpdate(id).then((res) => {
-      status = res?.data?.can_update || false;
-    });
-    return status;
+  const checkWorkflowUsage = async (id) => {
+    const res = await projectApiService.canUpdate(id);
+    return {
+      can_update: res?.data?.can_update || false,
+      pipeline_names: res?.data?.pipeline_names || [],
+      api_names: res?.data?.api_names || [],
+    };
+  };
+
+  const getUsageMessage = (workflowName, pipelineNames, apiNames) => {
+    const allNames = [...apiNames, ...pipelineNames];
+    const total = allNames.length;
+    if (total === 0) return "";
+    const firstName = `"${allNames[0]}"`;
+    if (total === 1) {
+      return `Cannot delete "${workflowName}" as it is used in ${firstName}.`;
+    }
+    const remaining = total - 1;
+    const pipelineLabel = remaining === 1 ? "pipeline" : "pipelines";
+    return `Cannot delete "${workflowName}" as it is used in ${firstName} and ${remaining} other API/ETL/Task ${pipelineLabel}.`;
   };
 
   const deleteProject = async (_evt, project) => {
-    const canDelete = await canDeleteProject(project.id);
-    if (canDelete) {
-      projectApiService
-        .deleteProject(project.id)
-        .then(() => {
-          getProjectList();
-          setAlertDetails({
-            type: "success",
-            content: "Workflow deleted successfully",
+    try {
+      const usage = await checkWorkflowUsage(project.id);
+      if (usage.can_update) {
+        projectApiService
+          .deleteProject(project.id)
+          .then(() => {
+            getProjectList();
+            setAlertDetails({
+              type: "success",
+              content: "Workflow deleted successfully",
+            });
+          })
+          .catch((err) => {
+            setAlertDetails(
+              handleException(err, `Unable to delete workflow ${project.id}`)
+            );
           });
-        })
-        .catch((err) => {
-          setAlertDetails(
-            handleException(err, `Unable to delete workflow ${project.id}`)
-          );
+      } else {
+        setAlertDetails({
+          type: "error",
+          content: getUsageMessage(
+            project.workflow_name,
+            usage.pipeline_names,
+            usage.api_names
+          ),
         });
-    } else {
-      setAlertDetails({
-        type: "error",
-        content:
-          "Cannot delete this Workflow, since it is used in one or many of the API/ETL/Task pipelines",
-      });
+      }
+    } catch (err) {
+      setAlertDetails(
+        handleException(err, `Unable to delete workflow ${project.id}`)
+      );
     }
   };
 
